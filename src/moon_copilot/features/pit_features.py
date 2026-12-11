@@ -80,6 +80,7 @@ def build_1m_feature_panel(
         .alias("true_range"),
     )
 
+    atr_15m_raw = pl.col("true_range").rolling_mean(window_size=15) / pl.col("close")
     s = s.with_columns(
         pl.col("spot_ret_1m").rolling_std(window_size=5).cast(pl.Float64).alias("rv_5m"),
         pl.col("spot_ret_1m").rolling_std(window_size=60).cast(pl.Float64).alias("rv_60m"),
@@ -90,8 +91,12 @@ def build_1m_feature_panel(
         .cast(pl.Float64)
         .alias("sigma_24h"),
         pl.col("spot_ret_1m").rolling_std(window_size=1440).cast(pl.Float64).alias("sigma_1m_24h"),
-        pl.when((pl.col("close") > 0.0) & pl.col("close").is_finite())
-        .then(pl.col("true_range").rolling_mean(window_size=15) / pl.col("close"))
+        pl.when(
+            (pl.col("close") > 0.0)
+            & pl.col("close").is_finite()
+            & atr_15m_raw.is_finite()
+        )
+        .then(atr_15m_raw)
         .otherwise(None)
         .cast(pl.Float64)
         .alias("atr_15m_pct"),
@@ -294,6 +299,7 @@ def build_1m_feature_panel(
         [
             "decision_ts_ms",
             "ref_close",
+            "atr_15m_pct",
             "spot_ret_1m",
             "sigma_1m_24h",
             "sigma_short",

@@ -245,6 +245,14 @@ def test_point_in_time_causality_is_invariant_to_future_perturbation():
     events_mut = sample_cusum_events(panel_mut).filter(pl.col("decision_ts_ms") <= probe_ts)
     assert events_orig.equals(events_mut)
 
+    events_atr_orig = sample_cusum_events(panel_orig, include_atr=True).filter(
+        pl.col("decision_ts_ms") <= probe_ts
+    )
+    events_atr_mut = sample_cusum_events(panel_mut, include_atr=True).filter(
+        pl.col("decision_ts_ms") <= probe_ts
+    )
+    assert events_atr_orig.equals(events_atr_mut)
+
 
 def test_oi_locf_marks_null_past_30m_gap_and_zero_oi_guard():
     spot, fut, fund, met = _synthetic_market_tables(2200, flat_tail_start=2100)
@@ -437,3 +445,131 @@ def test_empty_auxiliary_tables_handled_cleanly():
     assert empty_panel.columns == panel.columns
     empty_events = sample_cusum_events(empty_panel)
     assert empty_events.height == 0
+
+
+def test_atr_15m_pct_metadata_export_and_opt_in_cusum_column():
+    spot, fut, fund, met = _synthetic_market_tables(3000)
+    feed_latency_ms = 500
+    panel = build_1m_feature_panel(spot, fut, fund, met, feed_latency_ms=feed_latency_ms)
+    assert "atr_15m_pct" in panel.columns
+    assert panel.schema["atr_15m_pct"] == pl.Float64
+    assert not bool(panel["atr_15m_pct"].is_nan().any())
+    assert not bool(panel["atr_15m_pct"].is_infinite().any())
+    assert panel["atr_15m_pct"][:14].null_count() == 14
+    assert (panel["atr_15m_pct"][14:] > 0.0).all()
+
+    # Degenerate <= 0 close or non-finite high/low must yield null, never NaN/inf
+    bad_spot = spot.with_columns(
+        pl.when(pl.int_range(pl.len()) == 100)
+        .then(0.0)
+        .otherwise(pl.col("close"))
+        .alias("close"),
+        pl.when(pl.int_range(pl.len()) == 200)
+        .then(float("inf"))
+        .when(pl.int_range(pl.len()) == 300)
+        .then(float("nan"))
+        .otherwise(pl.col("high"))
+        .alias("high"),
+        pl.when(pl.int_range(pl.len()) == 300)
+        .then(float("nan"))
+        .otherwise(pl.col("low"))
+        .alias("low"),
+    )
+    bad_panel = build_1m_feature_panel(bad_spot, fut, fund, met, feed_latency_ms=feed_latency_ms)
+    assert bad_panel["atr_15m_pct"][100] is None
+    assert bad_panel["atr_15m_pct"][200] is None
+    assert bad_panel["atr_15m_pct"][300] is None
+    assert not bool(bad_panel["atr_15m_pct"].is_nan().any())
+    assert not bool(bad_panel["atr_15m_pct"].is_infinite().any())
+
+    expected_default_cols = [
+        "decision_ts_ms",
+        "side",
+        "leverage_star",
+        "ref_close",
+        "sigma_short",
+        "sigma_24h",
+        "sigma_safe",
+        *LOCKED_FEATURES,
+    ]
+    assert len(expected_default_cols) == 15
+
+    ev_default = sample_cusum_events(panel, horizon_min=30, cusum_c=2.5, cooldown_min=30)
+    ev_explicit_false = sample_cusum_events(
+        panel, horizon_min=30, cusum_c=2.5, cooldown_min=30, include_atr=False
+    )
+    assert "atr_15m_pct" not in ev_default.columns
+    assert ev_default.columns == expected_default_cols
+    assert ev_explicit_false.equals(ev_default)
+
+    ev_with_atr = sample_cusum_events(
+        panel, horizon_min=30, cusum_c=2.5, cooldown_min=30, include_atr=True
+    )
+    assert "atr_15m_pct" in ev_with_atr.columns
+    assert ev_with_atr.schema["atr_15m_pct"] == pl.Float64
+    assert ev_with_atr.height == ev_default.height > 0
+    assert ev_with_atr.drop("atr_15m_pct").equals(ev_default)
+    assert (ev_with_atr["atr_15m_pct"].drop_nulls() > 0.0).all()
+
+    joined = ev_with_atr.join(
+        panel.select(["decision_ts_ms", pl.col("atr_15m_pct").alias("panel_atr")]),
+        on="decision_ts_ms",
+        how="left",
+    )
+    np.testing.assert_allclose(
+        joined["atr_15m_pct"].to_numpy(),
+        joined["panel_atr"].to_numpy(),
+        equal_nan=True,
+    )
+
+    # Future perturbation invariance specifically verified for atr_15m_pct
+    probe_idx = 2000
+    probe_ts = int(panel["decision_ts_ms"][probe_idx])
+    spot_future_mut = spot.with_columns(
+        pl.when((pl.col("close_ts_ms") + 1 + feed_latency_ms) > probe_ts)
+        .then(pl.col("high") * 3.0)
+        .otherwise(pl.col("high"))
+        .alias("high"),
+        pl.when((pl.col("close_ts_ms") + 1 + feed_latency_ms) > probe_ts)
+        .then(pl.col("low") * 0.3)
+        .otherwise(pl.col("low"))
+        .alias("low"),
+        pl.when((pl.col("close_ts_ms") + 1 + feed_latency_ms) > probe_ts)
+        .then(pl.col("close") * 1.8)
+        .otherwise(pl.col("close"))
+        .alias("close"),
+    )
+    panel_future_mut = build_1m_feature_panel(
+        spot_future_mut, fut, fund, met, feed_latency_ms=feed_latency_ms
+    )
+    assert panel.filter(pl.col("decision_ts_ms") <= probe_ts)["atr_15m_pct"].equals(
+        panel_future_mut.filter(pl.col("decision_ts_ms") <= probe_ts)["atr_15m_pct"]
+    )
+    ev_atr_mut = sample_cusum_events(
+        panel_future_mut, horizon_min=30, cusum_c=2.5, cooldown_min=30, include_atr=True
+    )
+    assert ev_with_atr.filter(pl.col("decision_ts_ms") <= probe_ts).equals(
+        ev_atr_mut.filter(pl.col("decision_ts_ms") <= probe_ts)
+    )
+
+    # Empty DataFrame handling for both include_atr=False and include_atr=True
+    empty_panel = build_1m_feature_panel(spot.clear(), fut.clear(), fund.clear(), met.clear())
+    assert empty_panel.height == 0
+    assert "atr_15m_pct" in empty_panel.columns
+
+    empty_ev_default = sample_cusum_events(empty_panel, include_atr=False)
+    assert empty_ev_default.height == 0
+    assert empty_ev_default.columns == expected_default_cols
+
+    empty_ev_atr = sample_cusum_events(empty_panel, include_atr=True)
+    assert empty_ev_atr.height == 0
+    assert empty_ev_atr.columns == ev_with_atr.columns
+    assert empty_ev_atr.schema == ev_with_atr.schema
+
+    # Missing atr_15m_pct works with include_atr=False, rejects include_atr=True
+    panel_no_atr = panel.drop("atr_15m_pct")
+    assert sample_cusum_events(panel_no_atr, include_atr=False).equals(ev_default)
+    with pytest.raises(ValueError, match="atr_15m_pct"):
+        sample_cusum_events(panel_no_atr, include_atr=True)
+    with pytest.raises(ValueError, match="atr_15m_pct"):
+        sample_cusum_events(empty_panel.drop("atr_15m_pct"), include_atr=True)

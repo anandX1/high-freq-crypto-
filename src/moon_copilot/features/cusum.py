@@ -21,6 +21,7 @@ def sample_cusum_events(
     horizon_min: int = 30,
     cusum_c: float = 2.5,
     cooldown_min: int = 30,
+    include_atr: bool = False,
 ) -> pl.DataFrame:
     """Horizon-scaled two-sided CUSUM sampler with strict per-side cooldown and side-aligned features."""
     if horizon_min <= 0:
@@ -29,6 +30,20 @@ def sample_cusum_events(
         raise ValueError(f"cusum_c must be positive, got {cusum_c}")
     if cooldown_min < 0:
         raise ValueError(f"cooldown_min must be non-negative, got {cooldown_min}")
+
+    base_cols = [
+        "decision_ts_ms",
+        "side",
+        "leverage_star",
+        "ref_close",
+        "sigma_short",
+        "sigma_24h",
+        "sigma_safe",
+    ]
+    if include_atr:
+        if "atr_15m_pct" not in panel.columns:
+            raise ValueError("include_atr=True requires 'atr_15m_pct' column in panel")
+        base_cols.append("atr_15m_pct")
 
     ordered = panel.sort("decision_ts_ms")
     ts = ordered["decision_ts_ms"].to_numpy()
@@ -70,35 +85,26 @@ def sample_cusum_events(
                 last_short_ms = int(ts[i])
 
     if not indices:
-        return pl.DataFrame(
-            schema={
-                "decision_ts_ms": pl.Int64,
-                "side": pl.Int8,
-                "leverage_star": pl.Int32,
-                "ref_close": pl.Float64,
-                "sigma_short": pl.Float64,
-                "sigma_24h": pl.Float64,
-                "sigma_safe": pl.Float64,
-                **{name: pl.Float64 for name in LOCKED_FEATURES},
-            }
-        )
+        schema = {
+            "decision_ts_ms": pl.Int64,
+            "side": pl.Int8,
+            "leverage_star": pl.Int32,
+            "ref_close": pl.Float64,
+            "sigma_short": pl.Float64,
+            "sigma_24h": pl.Float64,
+            "sigma_safe": pl.Float64,
+            **({"atr_15m_pct": pl.Float64} if include_atr else {}),
+            **{name: pl.Float64 for name in LOCKED_FEATURES},
+        }
+        return pl.DataFrame(schema=schema)
 
     side_f = pl.col("side").cast(pl.Float64)
     picked = ordered[indices].with_columns(pl.Series("side", sides, dtype=pl.Int8))
+    if include_atr:
+        picked = picked.with_columns(pl.col("atr_15m_pct").cast(pl.Float64))
     return picked.with_columns(
         (pl.col("ema_slope_15m") * side_f).alias("ema_slope_15m_aligned"),
         (pl.col("signed_vol_imb_5m") * side_f).alias("signed_vol_imb_5m_aligned"),
         (pl.col("perp_spot_basis_bps") * side_f).alias("perp_spot_basis_bps_aligned"),
         (pl.col("funding_rate_z30d") * side_f).alias("funding_rate_z30d_aligned"),
-    ).select(
-        [
-            "decision_ts_ms",
-            "side",
-            "leverage_star",
-            "ref_close",
-            "sigma_short",
-            "sigma_24h",
-            "sigma_safe",
-            *LOCKED_FEATURES,
-        ]
-    )
+    ).select([*base_cols, *LOCKED_FEATURES])
