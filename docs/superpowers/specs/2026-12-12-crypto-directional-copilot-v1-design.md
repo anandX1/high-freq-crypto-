@@ -1,10 +1,10 @@
 # Crypto Directional Co-Pilot (V1) — Architecture & Falsification Design Spec
 
 **Date:** 2026-12-12  
-**Revision:** v1.1 (Reconciled Gemini + DeepSeek Red-Team Audit Fixes)  
-**Status:** Gate 0 Approved to Start Manually; Gate 1 Ready Pending Final Spec Sign-Off (zero HUD or live WebSocket code until Gate 0 and Gate 1 pass)  
+**Revision:** v1.2 (Final Pre-Gate-1a Spec — Gemini 4 Patches + DeepSeek 6 Must-Fix / Should-Fix Reconciled)  
+**Status:** Gate 0 Approved Manually; Gate 1a Ready to Implement & Run (`BTCUSDT`, `30m`, `+200%`, `k = 3.0`, 9-Month Train/CPCV Only; Final 3 Months Locked)  
 **Target Workspace:** `F:/moon tools`  
-**Target Environment:** Windows x86_64, `uv`-managed Python 3.12 virtual environment (CPU-first; local 4 GB GTX 1650 VRAM unused in V1)
+**Target Environment:** Windows x86_64, `uv`-managed Python 3.12 virtual environment (CPU-first; 4 GB GTX 1650 VRAM unused in V1)
 
 ---
 
@@ -21,7 +21,7 @@ Independent red-team audits and primary contract/data checks identified four har
 
 **Locked V1 Direction:**
 - **On Moon.com:** Focus exclusively on **5m–60m directional / volatility-expansion convexity forecasting** (`+100%` to `+300%` stake targets vs. `-100%` Bust with volatility-scaled leverage), where 3–6 seconds of human lag is small relative to the move.
-- **Hard Fork Rule:** If **Gate 0** or **Gate 1** fails net positive expected value under Moon.com's exact contract and jurisdiction constraints, **stop Moon.com development immediately** and pivot the pipeline to an order-book crypto futures exchange with low/zero maker fees and API execution.
+- **Hard Fork Rule:** If **Gate 0**, **Gate 1a**, or **Gate 1b** fails net positive expected value under Moon.com's exact contract and jurisdiction constraints, **stop Moon.com development immediately** and pivot the pipeline to an order-book crypto futures exchange with low/zero maker fees and API execution.
 
 ---
 
@@ -29,49 +29,50 @@ Independent red-team audits and primary contract/data checks identified four har
 
 All Gate 1 simulations and Gate 3 live EV checks must model Moon.com's **continuous-barrier, time-truncated settlement contract**:
 
-### 2.1 Contract Parameters & Cash-Flow Variants
+### 2.1 Contract Parameters & Cash-Flow Variants (`fee_inside` Parameterized)
 - **Assets in Scope:** `BTC`, `ETH`, `SOL`. Platform-native RNG assets (`ORBT`, `TITN`) are permanently excluded on economic and compliance grounds.
-- **Opening Fee ($f_{\text{open}}$):** `0.01` (1% of wagered stake). Gate 0 must verify exact wallet cash flows between:
-  - *Variant A (Additive Fee):* Total debit `1.01` (`1.00` active stake + `0.01` fee); Bust returns `0` (`-1.01` net).
-  - *Variant B (Deducted-from-Stake):* Total debit `1.00` (`0.99` active stake + `0.01` fee); Bust returns `0` (`-1.00` net, scaling gains off `0.99`).
-  Gate 1 uses the Gate 0 verified formula (defaulting to Variant A and stressing both until verified).
-- **Performance Fee ($f_{\text{perf}}$):** `0.10` is the **best-case floor** (minimum 10% on positive realized profit). Gate 0 verifies the live UI rate and whether it applies to gross profit or profit net of $f_{\text{open}}$. Gate 1 stresses `f_perf ∈ {0.10, 0.15, 0.20}`.
+- **Opening Fee (`f_open = 0.01`, 1% of stake) — Explicit Variant A & B Formulas:**
+  - **Variant A (`fee_inside = False`, Additive Fee):** Total debit `1.01` (`1.00` active stake + `0.01` fee).
+    - Net Target / Exit PnL (for gross stake return $r_{\text{gross}}$): $(1 - f_{\text{perf}})\max(r_{\text{gross}}, 0) + \min(r_{\text{gross}}, 0) - 0.01 - f_{\text{hold}}(T)$
+    - Bust Net PnL: `-1.01`
+  - **Variant B (`fee_inside = True`, Fee Deducted from Stake):** Total debit `1.00` (`0.99` active stake + `0.01` fee).
+    - Net Target / Exit PnL: $0.99 \cdot [(1 - f_{\text{perf}})\max(r_{\text{gross}}, 0) + \min(r_{\text{gross}}, 0)] - 0.01 - f_{\text{hold}}(T)$
+    - Bust Net PnL: `-1.00`
+  Gate 0 verifies exact wallet balance deltas on live tickets (and whether $f_{\text{perf}}$ applies to gross vs. net-of-opening-fee profit); Gate 1 parameterizes `fee_inside` and reports the harsher variant until confirmed.
+- **Performance Fee ($f_{\text{perf}}$):** `0.10` is the **best-case floor** (minimum 10% on positive realized profit). Gate 1 stresses `f_perf ∈ {0.10, 0.15, 0.20}` until Gate 0 verifies the live fee schedule.
 - **Holding Fee ($f_{\text{hold}}(T)$):** Dynamic periodic charge if open past platform threshold (~8 hours); verified in Gate 0 for 5m–60m holds.
-- **Settlement Drag ($d_{\text{price}}$):** Empirical adverse execution variance measured in **price decimal** (`bps / 10_000`) between displayed quote and actual settlement price in Gate 0, applied **inside leverage $L^*$**.
-- **Target Execution Mode (Auto-TP vs. Manual Close):** Gate 0 must confirm whether Moon.com provides server-side automatic Take-Profit / limit closes at $+G$.
-  - *If Auto-TP exists:* $+G$ triggers instantaneously on barrier touch (minus any Gate 0 closing drag $d_{\text{price}}$ inside $L^*$).
-  - *If Manual Close only:* Reaching $+G$ triggers a simulated exit delay $\Delta_{\text{exit}}$ drawn from the human latency distribution (`p50 = 2.5s`, `p95 = 6.0s`) plus $d_{\text{price}}$ inside $L^*$, checking whether Bust occurs during $\Delta_{\text{exit}}$. Until Gate 0 confirms, Gate 1 reports **both** Auto-TP and Manual-Exit results.
-- **Bust Knockout:** Momentary touch of the Bust Price at any instant inside $[t_{\text{entry}}, t_{\text{exit}}]$ settles immediately as a total loss (`-1.01` under Variant A).
+- **Entry & Exit Settlement Drag ($d_{\text{entry}}, d_{\text{exit}}$):** Empirical adverse quote/execution variance measured in **price decimal** (`bps / 10_000`), applied **inside leverage $L^*$**:
+  - Effective entry price moves adversely by $d_{\text{entry}}$:
+    - Long: $P_{\text{entry}} = P_{\text{ref}}(t_{\text{entry}}) \cdot (1 + d_{\text{entry}})$
+    - Short: $P_{\text{entry}} = P_{\text{ref}}(t_{\text{entry}}) \cdot (1 - d_{\text{entry}})$
+  - Effective exit price moves adversely by $d_{\text{exit}}$ inside $L^*$ on **both** Target/Manual Close and Time-Truncated exits.
+- **Target Execution Mode (Auto-TP vs. Manual Close + Exit Miss Probability):** Gate 0 confirms whether Moon.com offers server-side automatic Take-Profit at $+G$.
+  - *Auto-TP:* $+G$ triggers instantaneously on barrier touch (adjusted for $d_{\text{exit}}$ inside $L^*$, giving $r_{\text{gross}} = G - L^* \cdot d_{\text{exit}}$).
+  - *Manual Close Only:* Reaching $+G$ triggers an exit delay $\Delta_{\text{exit}} \sim \text{Lognormal}(p_{50}=2.5\text{s}, p_{95}=6.0\text{s})$ plus an **exit miss probability** ($p_{\text{miss}} = 0.05$ baseline, `0.10` stress, where missed alerts hold onward to Bust or $T$). **Label/Outcome Collision Rule:** If $+G$ is touched and Bust occurs during $\Delta_{\text{exit}}$ before manual close lands, both the label and realized PnL are strictly **Bust**, never Target. Until Gate 0 confirms, Gate 1 reports **both** Auto-TP and Manual-Close results.
+- **Bust Knockout:** Momentary touch of the Bust Price at any instant inside $[t_{\text{entry}}, t_{\text{exit}}]$ settles immediately as a full Bust loss.
 
-### 2.2 Payoff, Breakeven & Volatility-Scaled Leverage
-For an asymmetric target $+G$ (fraction of stake, e.g., `1.00`, `2.00`, `3.00`) held against Bust (`-1.00`) and truncated at horizon $T$:
-- **Target Hit Gross Stake Return:**
-  - Under Auto-TP: $r_{\text{win}} = G - L^* \cdot d_{\text{price}}$
-  - Under Manual Close: $r_{\text{win}} = L^* \cdot (r_{\text{exit}} - d_{\text{price}})$ measured at $t_{\text{trigger}} + \Delta_{\text{exit}}$ (or `-1.00` if Bust is touched during exit delay).
-  - Net Target PnL (Variant A): $\text{PnL}_{\text{target}} = (1 - f_{\text{perf}}) \max(r_{\text{win}}, 0) + \min(r_{\text{win}}, 0) - f_{\text{open}} - f_{\text{hold}}(T)$.
-- **Bust Net PnL (Variant A):** $\text{PnL}_{\text{bust}} = -1.00 - f_{\text{open}} = -1.01$.
-- **Time-Truncated Exit at $T$ (neither barrier hit):** Let $r_{\text{price}} = \pm (\text{price}_T / \text{price}_{\text{entry}} - 1)$ signed by trade direction. Gross mark-to-market stake return is:
-  $$r_T = L^* \cdot (r_{\text{price}} - d_{\text{price}})$$
-  - If $r_T > 0$: $\text{PnL}_{\text{timeout}} = (1 - f_{\text{perf}}) r_T - f_{\text{open}} - f_{\text{hold}}(T)$
-  - If $r_T \le 0$: $\text{PnL}_{\text{timeout}} = \max(-1.00, r_T) - f_{\text{open}} - f_{\text{hold}}(T)$
-- **Driftless Random-Walk Reference (pure Auto-TP barrier hits before truncation, $f_{\text{perf}} = 0.10$, $d_{\text{price}} = 0$):**
+### 2.2 Time-Truncated Exit, Breakeven & Volatility-Scaled Leverage ($L^*$)
+- **Time-Truncated Exit at $T$ (neither barrier hit):** Let $r_{\text{price}}$ be the signed directional price return from $P_{\text{entry}}$ to $P(t_{\text{entry}} + T)$. Gross stake return is:
+  $$r_T = L^* \cdot (r_{\text{price}} - d_{\text{exit}})$$
+  Bounded below at `-1.00` (cannot lose more than active stake), then passed through Variant A/B fee equations.
+- **Driftless Random-Walk Reference (pure Auto-TP barrier hits before truncation, Variant A, $f_{\text{perf}}=0.10$, zero drag):**
   - Breakeven win rate: $p^* = \frac{1.01}{0.90G + 1.00}$
   - Fair random-walk barrier probability: $p_0 = \frac{1}{1 + G}$
   - Expected random-walk stake PnL: $E[\text{PnL}_{\text{rw}}] = -\left(0.01 + 0.10 \cdot \frac{G}{1 + G}\right)$ (`-6.00%` at `+100%`, `-7.67%` at `+200%`, `-8.50%` at `+300%`).
 - **Volatility-Scaled Leverage Rule ($L^*$ — No Clip-Up, Breakout-Safe):**
-  To avoid over-leveraging during volatility compression or violating risk limits during high volatility, define $\sigma_{\text{safe}}$ identically in backtest and live:
-  - $\sigma_H^{\text{short}}$: realized volatility from completed trailing 1m log returns over $\max(60\text{m}, 2H)$, scaled by $\sqrt{H}$.
-  - $\sigma_H^{\text{24h}}$: realized volatility from completed trailing 24h 1m log returns, scaled by $\sqrt{H}$.
-  - $\sigma_{\text{safe}} = \max(\sigma_H^{\text{short}}, \sigma_H^{\text{24h}})$.
-  - Raw leverage with primary $k = 3.0$ ($k \in \{2.5, 3.5\}$ used strictly as post-hoc sensitivity checks, never selectable):
+  Defined identically in backtest and live using completed trailing 1m log returns:
+  - $\sigma_H^{\text{short}}$: realized std of 1m log returns over $\max(60\text{m}, 2H)$, scaled by $\sqrt{H}$.
+  - $\sigma_H^{\text{24h}}$: realized std of 1m log returns over trailing 24h (1,440 1m bars), scaled by $\sqrt{H}$.
+  - $\sigma_{\text{safe}} = \max(\sigma_H^{\text{short}}, \sigma_H^{\text{24h}})$ (logged sensitivity checks against $\sigma_H^{\text{short}}$ and $\sigma_H^{\text{24h}}$ individually).
+  - Primary multiplier $k = 3.0$ ($k \in \{2.5, 3.5\}$ sensitivity-only, never selectable):
     $$L_{\text{raw}} = \left\lfloor \frac{1}{k \cdot \sigma_{\text{safe}}} \right\rfloor$$
   - **Hard Gate (never clip up from below):**
     - If $L_{\text{raw}} < 5 \implies$ emit **`NO-TRADE`** immediately.
     - Else $L^* = \min(L_{\text{raw}}, 100)$.
-    - If expected gross move at safe Bust distance cannot cover $\frac{f_{\text{open}}}{L^*}$ plus fees and $d_{\text{price}}$, emit **`NO-TRADE`**.
+    - If expected gross move at safe Bust distance cannot cover $\frac{f_{\text{open}}}{L^*}$ plus $d_{\text{entry}} + d_{\text{exit}}$, emit **`NO-TRADE`**.
 
 ### 2.3 Jurisdiction & Tax Sensitivity (India)
-Gate 0 must obtain clear tax classification between online gaming net-winnings treatment (**Section 115BBJ**) and non-offsetting VDA transfer treatment (**Section 115BBH / 194S TDS** — note Moon.com operates as an Anjouan gaming product, so 194S TDS may not apply). Gate 1 reports post-tax EV sensitivity across three tax regimes: **`0%` (pre-tax)**, **`30%` on net portfolio winnings**, and **`30%` per winning bet with zero loss offset** (which pushes $+200\%$ target breakeven from `36.1%` to `~44.6%`). Do not hard-kill on an unverified tax assumption; settle tax treatment in Gate 0 before risking meaningful capital.
+Gate 0 must obtain written tax classification between online gaming net-winnings treatment (**Section 115BBJ**) and non-offsetting VDA transfer treatment (**Section 115BBH / 194S TDS** — noting Moon.com is an Anjouan-licensed gaming product, so 194S may not apply). Gate 1 reports post-tax EV sensitivity across **`0%` (pre-tax)**, **`30%` on net portfolio winnings**, and **`30%` per winning bet with zero loss offset** (`+200%` breakeven rises from `36.1%` to `~44.6%`). Do not hard-kill Gate 1 on an unverified tax assumption; resolve tax classification in Gate 0 before meaningful capital exposure.
 
 ---
 
@@ -79,8 +80,8 @@ Gate 0 must obtain clear tax classification between online gaming net-winnings t
 
 1. **Zero Automation:** Manual clicking by the user only. No DOM clickers, no headless browser scripts, no private endpoint scraping.
 2. **No Browser Extension:** The V1 HUD (Gate 3) is strictly a standalone local web app bound to `127.0.0.1` with a local auth token and zero DOM access to Moon.com.
-3. **No Manual Quote Typing:** Entering Moon.com quotes into the HUD adds 4–8s of lag. Instead, the HUD renders the live reference price alongside a **maximum safe basis tolerance band** for visual confirmation.
-4. **Public Basis Features vs. Prohibited Oracle-Lag Exploitation:** Public Binance/Bybit perpetual-spot basis and funding rates are standard market features (`perp_spot_basis_bps`). The compliance red line strictly forbids exploiting stale or erroneous Moon.com oracle quotes; cross-venue/oracle basis monitoring in Gate 2–3 is used solely to suppress trades when basis risk exceeds tolerance relative to $1/L^*$.
+3. **No Manual Quote Typing:** Entering Moon.com quotes into the HUD adds 4–8s of lag. The HUD displays the live reference price alongside a **maximum safe basis tolerance band** for visual confirmation.
+4. **Public Basis Features vs. Prohibited Oracle-Lag Exploitation:** Public Binance/Bybit perpetual-spot basis and funding rates are standard forecasting features (`perp_spot_basis_bps_aligned`). Exploiting stale or erroneous Moon.com oracle quotes is strictly forbidden; cross-venue/oracle basis monitoring in Gate 2–3 is used solely as a risk suppression gate.
 
 ---
 
@@ -91,111 +92,106 @@ Gate 0 must obtain clear tax classification between online gaming net-winnings t
 | Layer | V1 Specification | Deferred / Cut (Revisit Only After Gate 3 Ablation) |
 | :--- | :--- | :--- |
 | **Environment** | `uv`-managed Python 3.12 venv (`F:/moon tools/.venv`) | Multi-env Cython/Qlib setups; `--pre` pre-release wheels |
-| **Gate 1 Historical Data** | `data.binance.vision` (12 months `BTCUSDT`, `ETHUSDT`, `SOLUSDT`): Spot `1s` & `1m` klines, USD-M Futures `1m` klines, `fundingRate`, `daily/metrics` (5m OI & ratios), and `futures/um` `aggTrades` streamed directly to `1s` Futures OHLC Parquet | Keeping raw multi-GB CSV/ZIP files on disk; paid L2 tick archives |
+| **Gate 1a Data (Pilot)** | `data.binance.vision` (9 months `BTCUSDT`, holding final 3 months locked): Spot `1s` & `1m` klines, USD-M Futures `1m` klines, `fundingRate`, and `daily/metrics` (5m OI & ratios) | Multi-GB `aggTrades` downloads upfront in Gate 1a; `ETH`/`SOL` until Gate 1a passes |
+| **Gate 1b Data (Expanded)** | Add `ETHUSDT`, `SOLUSDT` + `BTCUSDT` `futures/um` `aggTrades` streamed to `1s` Futures Parquet (60d+ or full sample) + Pyth / basis stress | Uncompressed raw CSV/ZIP retention; paid L2 archives |
 | **Gate 2+ Live Feed** | Native Python `asyncio` WebSockets (Binance, Bybit) + Pyth Hermes SSE; `ccxt` for REST backfill only | `NautilusTrader` 2.x, `Lean` |
-| **Validation & ETL** | `polars` + `duckdb` for streaming Parquet partition processing; batch `pandera` schema/integrity checks offline; lightweight inline assertions live | `vectorbt`, `numba`, per-tick `pandera` DataFrames, hard halts on single packet jitter |
+| **ETL & Simulation** | `polars` + `duckdb` for streaming Parquet ETL; standalone **`numba` `@njit`** path-dependent `1s` barrier simulator (`NUMBA_THREADING_LAYER=workqueue`); batch `pandera` offline | `vectorbt`, per-tick `pandera` DataFrames |
 | **Storage & Audit** | Immutable partitioned Parquet + `duckdb` (single-writer append / read-only readers) or SQLite WAL for concurrent HUD writes; Git commit + data manifest | `ArcticDB`, `QuestDB`, `ClickHouse`, `Druid`, `Pinot`, `TimescaleDB`, `Dolt` |
-| **Modeling & EV** | `LightGBM` **3-class classifier** (`Bust`, `Time-Out`, `Target`) with CUSUM signed event sampling + rolling Platt/Dirichlet calibration + fold-internal $\widehat{E}[\text{PnL}_{\text{timeout}}]$ + stationary block bootstrap lower-bound EV | `Chronos-Bolt`, `Qlib`, Euclidean Dissimilarity Index, daily auto-swapping retrainer, binary-EV approximations |
+| **Modeling & EV** | `LightGBM` **3-class classifier** (`Bust`, `Time-Out`, `Target`) with horizon-scaled CUSUM sampling + rolling Platt/Dirichlet calibration + fold-internal $\widehat{E}_{\text{fold}}[\text{PnL}_{\text{target}}], \widehat{E}_{\text{fold}}[\text{PnL}_{\text{timeout}}]$ + stationary block bootstrap | `Chronos-Bolt`, `Qlib`, Euclidean Dissimilarity Index, daily auto-swapping retrainer |
 | **Risk & HUD (Gate 3)** | Standalone `127.0.0.1` FastAPI + WebSocket HUD; 5th-percentile lower-bound EV gate; fractional Kelly capped by daily stake limit; CUSUM/Bayesian SPC kill-switch | Chrome Side Panel extension, fixed N-loss streak kill-switches |
 
 ### 4.2 Dataflow Pipeline
 
 ```mermaid
 flowchart TD
-    BV["Gate 1: Binance Vision 12-Month Archive (Final 3 Months Locked)"] --> STREAM["Stream Spot 1s + Futures aggTrades Zips -> 1s Parquet (Drop Raw CSV/ZIP)"]
-    STREAM --> NORM["Timestamp Normalizer (Spot post-2025-01-01 us -> ms; Metrics Gap FFill <= 30m)"]
-    NORM --> PAN["Offline Pandera Schema & Integrity Checks"]
-    PAN --> FE["Point-in-Time Watermarked Feature Builder (8 Hypothesis-Aligned Features)"]
-    FE --> CUSUM["Signed Volatility-Normalized CUSUM Sampler (Long / Short Triggers) + Uniqueness Weights"]
-    CUSUM --> SIM["Dual-Proxy 1s Barrier Simulator (Spot 1s & Futures 1s; L* No-Clip-Up, Fees, Lognormal Lag)"]
-    SIM --> CV["CPCV + 3-Class LightGBM + Calibration + Stationary Block Bootstrap EV + Full Trial Log (DSR / PBO)"]
-    CV -->|"Gate 1a + 1b PASS"| G2["Gate 2: Asyncio WS Recorder + 50-Trial Human Reaction Benchmark"]
+    BV["Gate 1a: Binance Vision 9-Month BTCUSDT Archive (Months 10-12 Strictly Locked)"] --> STREAM["Stream Spot 1s Zips -> Compressed 1s Parquet (Drop Raw CSV/ZIP)"]
+    STREAM --> NORM["Normalize Spot post-2025 us -> ms; Metrics LOCF Only <= 30m Stale"]
+    NORM --> PAN["Offline Pandera Partition Checks"]
+    PAN --> FE["Point-in-Time Watermarked 8-Feature Builder (Same-Hour Diurnal Volume Shock)"]
+    FE --> CUSUM["Horizon-Scaled CUSUM Sampler (H) + Cooldown Per (Asset, Side) + Uniqueness"]
+    CUSUM --> SIM["Numba 1s Continuous-Barrier Simulator (Variants A/B, d_entry/d_exit, Auto-TP & Manual Close, Basis Stress)"]
+    SIM --> CV["CPCV + 3-Class LightGBM + Stationary Block Bootstrap Realized PnL + DSR/PBO"]
+    CV -->|"Gate 1a PASS (Trial #1 Logged)"| G1B["Gate 1b: Pool BTC+ETH+SOL + Futures aggTrades 1s + 3m Untouched Holdout"]
     CV -->|"Gate 1a/1b FAIL"| FORK["Hard Fork: Pivot Pipeline to Real API Crypto Futures Exchange"]
-    G2 -->|"PASS"| G3["Gate 3: Standalone 127.0.0.1 HUD + SQLite/DuckDB Audit + CUSUM Kill-Switch"]
+    G1B -->|"Gate 1b PASS"| G2["Gate 2: Asyncio WS Recorder + 50-Trial Reaction Benchmark"]
+    G2 -->|"PASS"| G3["Gate 3: 127.0.0.1 HUD (50-100 Shadow -> 50-100 Tiny Live)"]
 ```
 
 ---
 
-## 5. Pre-Registered Gate 1 Hypothesis, Direction & 8-Feature Budget
+## 5. Pre-Registered Hypothesis, Horizon-Scaled CUSUM & 8-Feature Budget
 
-Before running any Gate 1 model, the following specification is locked:
+### 5.1 Pre-Registered Edge Hypothesis
+- **Inefficiency:** Volatility-compression breakout & leveraged-positioning cascade expansion on `BTCUSDT` (Gate 1a pilot: `30m`, `+200%`), expanding in Gate 1b to `{5m, 15m, 30m, 60m} × {+100%, +200%, +300%}` across `BTCUSDT`, `ETHUSDT`, and `SOLUSDT`.
+- **Economic Mechanism:** Extended low-volatility compression lowers realized $\sigma$, encouraging crowded leveraged perpetual positioning (elevated 30d funding z-scores and rising open interest). When a high-volume directional breakout impulse triggers, forced stop-outs and liquidations generate sustained multi-minute tail continuation suited to convex barrier targets.
+- **Counterparty / Flow:** Over-leveraged perpetual traders stopped out or liquidated during regime transitions.
+- **Decay & Latency Survival:** Multi-minute structural repricing survives `p50 = 2.5s` / `p95 = 6.0s` human reaction lag.
 
-- **Inefficiency:** Volatility-compression breakout & leveraged-positioning cascade expansion across `BTCUSDT`, `ETHUSDT`, and `SOLUSDT`.
-- **Economic Mechanism:** Extended low-volatility compression encourages crowded leveraged perpetual positioning (elevated 30d funding z-scores and rising open interest). When a high-volume directional breakout impulse triggers, forced stop-outs and liquidations generate sustained multi-minute tail continuation suited to `+100%` to `+300%` convex barrier targets.
-- **Candidate Direction & CUSUM Sampler Specification:**
-  - Computed on completed 1m Spot log returns $r_t$ with trailing volatility $\sigma_{\text{24h}, 1\text{m}}$:
-    - $S_t^+ = \max(0, S_{t-1}^+ + r_t)$, $S_t^- = \min(0, S_{t-1}^- + r_t)$
-    - Primary threshold $h_t = c \cdot \sigma_{\text{24h}, 1\text{m}}$ with $c = 2.5$ (logged sensitivity check at $c \in \{2.0, 3.0\}$).
-    - When $S_t^+ \ge h_t$: emit candidate **`LONG`** (`side = +1`) and reset $S_t^+ = 0$.
-    - When $S_t^- \le -h_t$: emit candidate **`SHORT`** (`side = -1`) and reset $S_t^- = 0$.
-- **Locked 8-Feature Budget (All Aligned with Volume-Impulse Hypothesis, Strictly Point-in-Time):**
-  1. `rv_ratio_5m_60m`: 5m realized volatility divided by 60m realized volatility (from completed 1m bars).
-  2. `atr_pct_rank_24h`: Percentile rank of 15m ATR / close over trailing 24h completed bars.
-  3. `ema_slope_15m_aligned`: `side * ema_slope_15m` (directional trend alignment over trailing 3 completed 15m bars).
-  4. `signed_vol_imb_5m_aligned`: `side * (2 * taker_buy_vol_5m - vol_5m) / vol_5m` from completed Futures 1m klines.
-  5. `volume_shock_5m`: 5-minute total Futures volume z-score relative to trailing 30-day 5m volume distribution (captures breakout flow magnitude).
-  6. `perp_spot_basis_bps_aligned`: `side * (futures_close - spot_close) / spot_close * 10000` at latest completed 1m bar.
-  7. `funding_rate_z30d_aligned`: `side * zscore_30d(funding_rate)` over trailing 30 days (**90 settlements** at 8h cadence, stamped strictly post-settlement).
-  8. `oi_change_15m_pct`: 15-minute percentage change in `sum_open_interest` from `futures/um/daily/metrics` (stamped at `create_time + 5m + 10s` availability margin; missing daily metrics files forward-filled up to `30m` max staleness before marking invalid).
-  *(When pooling BTC, ETH, and SOL in Gate 1b, include `asset_id` categorical indicator only as the pooled series identifier.)*
+### 5.2 Horizon-Scaled CUSUM & Cooldown Specification
+- Computed on completed 1m Spot log returns $r_t$ with trailing 24h 1m volatility $\sigma_{\text{24h}, 1\text{m}}$:
+  $$h_t(H) = c \cdot \sigma_{\text{24h}, 1\text{m}} \cdot \sqrt{\frac{H}{5}}, \quad c = 2.5 \text{ (primary)}$$
+  At `H = 30m`, $\sqrt{30/5} \approx 2.45$, raising threshold to $\approx 6.12\,\sigma_{\text{24h}, 1\text{m}}$ so triggers occur roughly every `~35–40m` under a random walk rather than every `~5–6m`.
+- **Cooldown / Non-Overlapping Active Position Rule:** Enforce minimum spacing $\ge H$ (no overlapping active triggers) per `(asset, side)`, and log mean inter-event spacing alongside $N_{\text{eff}}$.
+- **Compression Conditioning:** CUSUM captures the breakout impulse while LightGBM learns compression conditioning from `rv_ratio_5m_60m` and `atr_pct_rank_24h`; additionally log one pre-registered trial conditioning triggers explicitly on `atr_pct_rank_24h < 0.40`.
 
-### 3-Class Meta-Labeling & Net EV Formula
-LightGBM predicts calibrated probabilities over the three contract outcomes `(Bust, Time-Out, Target)` on signed CUSUM triggers:
-$$\widehat{\text{EV}} = p_{\text{target}} \cdot \text{PnL}_{\text{target}} + p_{\text{bust}} \cdot \text{PnL}_{\text{bust}} + p_{\text{timeout}} \cdot \widehat{E}_{\text{fold}}[\text{PnL}_{\text{timeout}}]$$
-where $\widehat{E}_{\text{fold}}[\text{PnL}_{\text{timeout}}]$ is estimated strictly inside the training folds (never leaked from test folds). Trades fire only when the **5th-percentile stationary block bootstrap lower bound** of net EV exceeds `0`.
+### 5.3 Locked 8-Feature Budget (Strictly Point-in-Time)
+1. `rv_ratio_5m_60m`: 5m realized volatility divided by 60m realized volatility (from completed 1m bars).
+2. `atr_pct_rank_24h`: Percentile rank of 15m ATR / close over trailing 24h completed bars.
+3. `ema_slope_15m_aligned`: `side * ema_slope_15m` (normalized slope of EMA(20) over trailing 3 completed 15m bars).
+4. `signed_vol_imb_5m_aligned`: `side * (2 * taker_buy_vol_5m - vol_5m) / vol_5m` from completed Futures 1m klines.
+5. `volume_shock_5m`: `log1p(vol_5m)` z-score relative to the trailing **30-day same-UTC-hour** distribution (removes diurnal Asia vs. US open bias).
+6. `perp_spot_basis_bps_aligned`: `side * (futures_close - spot_close) / spot_close * 10000` at latest completed 1m bar.
+7. `funding_rate_z30d_aligned`: `side * zscore_30d(funding_rate)` over trailing 30 days (**90 settlements** at 8h cadence, stamped strictly post-settlement).
+8. `oi_change_15m_pct`: 15-minute percentage change in `sum_open_interest` from `futures/um/daily/metrics` (stamped at `create_time + 5m + 10s`; **LOCF-only** up to `30m` max staleness on missing intervals, never backward-filled; verify 12-month history depth on download).
+*(Plus `asset_id` categorical when pooling BTC/ETH/SOL in Gate 1b.)*
+
+### 5.4 3-Class Meta-Labeling & Realized-PnL EV Gate
+LightGBM predicts calibrated probabilities $(p_{\text{bust}}, p_{\text{timeout}}, p_{\text{target}})$ on signed CUSUM triggers:
+$$\widehat{\text{EV}} = p_{\text{target}} \cdot \widehat{E}_{\text{fold}}[\text{PnL}_{\text{target}}(L^*)] + p_{\text{bust}} \cdot \text{PnL}_{\text{bust}} + p_{\text{timeout}} \cdot \widehat{E}_{\text{fold}}[\text{PnL}_{\text{timeout}}]$$
+where both $\widehat{E}_{\text{fold}}[\text{PnL}_{\text{target}}]$ and $\widehat{E}_{\text{fold}}[\text{PnL}_{\text{timeout}}]$ are estimated strictly inside training folds (accounting for random $L^*$, $d_{\text{exit}}$, and manual-close latency/miss risk). All CPCV, DSR/PBO, and stationary block bootstrap 5th-percentile EV evaluations are computed strictly on **realized simulated trade PnL**, never predicted EV.
 
 ---
 
-## 6. Anti-Leakage, Dual-Proxy & Statistical Protocol
+## 6. Anti-Leakage, Statistical & Latency Protocol
 
 1. **Streaming Ingestion & Timestamp Normalization:**
-   - Stream `1s` Spot ZIPs and `aggTrades` Futures ZIPs directly into compressed daily/monthly Parquet keeping `[ts_ms, open, high, low, close]` and delete raw ZIP/CSV files immediately.
-   - Normalize post-`2025-01-01` Binance Spot **microsecond** timestamps (`ts_us -> ts_ms`) alongside Futures **millisecond** timestamps; verify monotonic UTC `ts_ms` via offline Pandera partition checks.
-2. **Dual Intrabar Barrier Proxies:** Because Moon.com's exact oracle (Pyth / dxFeed / composite) is identified in Gate 0 and `futures/um` `1s` klines do not exist on Binance Vision, Gate 1 evaluates every event across **both** Spot `1s` Parquet and Futures `aggTrades`-built `1s` Parquet, reporting the **worst-case** net EV across the two proxies.
+   - Stream `1s` Spot ZIPs directly into compressed Parquet (`[ts_ms, open, high, low, close]`) and delete raw ZIP/CSV immediately. Verify actual history depth of `futures/um/daily/metrics` at download time.
+   - Normalize post-`2025-01-01` Binance Spot **microseconds** (`ts_us -> ts_ms`) alongside Futures **milliseconds**; validate monotonic `ts_ms` via batch Pandera checks.
+2. **Oracle & Basis Stress Modeling:**
+   - In Gate 1a (`BTCUSDT` pilot), evaluate Spot `1s` paths **plus** a basis-stress barrier shift parameterized from empirical Futures `1m` vs. Spot `1m` high/low divergence.
+   - In Gate 1b (if Gate 1a passes), stream `BTCUSDT` `futures/um` `aggTrades` to `1s` Futures Parquet (60d+ or full depth) and add Pyth/basis-shift stress, reporting worst-case EV.
 3. **Point-in-Time Watermarks & Anti-Overlap:**
-   - No feature at $t_0$ may read any bar closing after $t_0 - \text{feed\_latency\_ms}$. All scalers and calibrators fit strictly inside training folds.
-   - CUSUM sampling plus López de Prado sample-uniqueness weights prevent overlapping-label inflation; report **effective sample size ($N_{\text{eff}}$)** explicitly.
+   - No feature at $t_0$ may read any bar closing after $t_0 - \text{feed\_latency\_ms}$. All scalers/calibrators fit strictly inside training folds.
+   - Horizon-scaled CUSUM + `(asset, side)` cooldown + López de Prado uniqueness weights control overlap; report $N_{\text{eff}}$ and mean inter-event spacing.
 4. **Endogenous Latency & Conservative Ties:**
-   - Entry executes at $t_{\text{entry}} = t_0 + \Delta_{\text{entry}}$, sampled from a right-skewed lognormal distribution (`p50 = 2.5s`, `p95 = 6.0s`, plus `10.0s` stress test and requote/non-execution penalty).
-   - If Manual Close applies (no Auto-TP), exit executes at $t_{\text{trigger}} + \Delta_{\text{exit}}$ with the same latency distribution.
-   - Any 1s bar touching both Bust and $+G$ resolves conservatively as **Bust first**.
-5. **Multiple-Testing, Power & Holdout Discipline:**
-   - Lock the **final 3 months** of the 12-month dataset untouched until final evaluation (single look only); report holdout $N_{\text{eff}}$ separately.
-   - Require **$N_{\text{eff}} \ge 200$ per horizon** and **$N_{\text{eff}} \ge 1,000$ pooled** across train/CV.
-   - Log every tested configuration (`horizon × target × proxy × fee/tax stress`) in an append-only trial ledger; compute **CPCV**, **Deflated Sharpe Ratio (`DSR > 0.95`)**, **Probability of Backtest Overfitting (`PBO < 0.20`)**, and **stationary block bootstrap 5th-percentile net EV**.
+   - Entry executes at $t_{\text{entry}} = t_0 + \Delta_{\text{entry}}$ ($\Delta \sim \text{Lognormal}$, `p50 = 2.5s`, `p95 = 6.0s`, plus `10.0s` stress and requote/non-execution rate).
+   - Manual Close adds $\Delta_{\text{exit}}$ + $p_{\text{miss}}$. Any `1s` bar touching both Bust and $+G$ resolves as **Bust first**.
+5. **DSR / PBO Metric Consistency & Power:**
+   - Compute **CPCV**, **DSR (`> 0.95`)**, and **PBO (`< 0.20`)** consistently on **per-event realized net PnL Sharpe** across all logged trials (counting Gate 1a as **Trial #1**), alongside stationary block bootstrap **5th-percentile net EV**.
+   - Compute **Minimum Detectable Edge (MDE)** per horizon: any horizon with `MDE > expected edge` is labeled **inconclusive** rather than passed; report **per-asset** (`BTC`, `ETH`, `SOL`) metrics separately alongside pooled results, and keep the **final 3 months** completely untouched until Gate 1b's single final check.
 
 ---
 
 ## 7. Phased Gate Execution Plan
 
-### Gate 0 — Venue, Legal & Tax Verification (2–5 Calendar Days, Manual by User, Approved to Start Now)
-- **Deliverables:**
-  1. Confirm Moon.com Terms §9.2 / Fee Schedule exact Performance Fee %, fee-base cash flow (Variant A vs. Variant B, gross vs. net profit), holding fee threshold, live Bust Price formula, and whether server-side **Auto Take-Profit** exists.
-  2. Obtain clear Indian tax classification (Section 115BBJ net winnings vs. Section 115BBH non-offsetting VDA).
-  3. Within a strict pre-committed test budget, execute 10 demo trades, then **15–20 minimum-stake real trades across 2–3 stake sizes** (testing whether drag scales with size) + **1 real withdrawal**. Record entry quotes, actual fills, closing drag in bps, oracle source/lag, and withdrawal processing time.
-- **Gate 0 Blocking Unknowns Checklist:**
-  - Exact Performance Fee % (`0.10` floor vs. live rate) and fee-base cash flow (Variant A vs. B)
-  - Auto Take-Profit availability (`Yes` / `Manual Close Only`)
-  - Exact Holding Fee formula & start threshold for `5m–60m` holds
-  - Exact Bust Price formula verified on live ticket UI
-  - Empirical closing settlement drag $d_{\text{price}}$ (`median` / `p95` bps across 2–3 stake sizes)
-  - Oracle feed source & `median` / `p95` divergence vs. Binance Spot/Perp & Pyth
-  - Small real withdrawal completion time & status (§6.5)
-  - India tax classification confirmed (`0%` / `30% net` / `30% gross-no-offset`)
-- **Hard Kill:** Abort Moon.com if withdrawal fails/stalls, closing drag is erratic, or verified contract/tax math renders realistic edge unachievable.
+### Gate 0 — Venue, Legal & Tax Verification (2–5 Calendar Days, Manual by User, Approved Now)
+- **Deliverables:** Confirm Fee Schedule §9.2 (`f_perf`), Variant A vs. B cash flow, gross vs. net fee base, Auto-TP vs. Manual Close availability, holding fee cadence, live Bust Price formula, and written Indian tax classification (`115BBJ` vs. `115BBH/194S`). Within a pre-committed cap, run 10 demo trades, **15–20 minimum-stake real trades across 2–3 stake sizes** (checking size-dependent closing drag), and **1 real withdrawal**.
+- **Hard Kill:** Abort Moon.com if withdrawal stalls/fails, closing drag is erratic, or verified contract/tax math renders realistic edge unachievable.
 
-### Gate 1a — Minimal Pilot Kill Test (3 Days, Built in `F:/moon tools`)
-- **Scope:** Single-pair pilot **`BTCUSDT`**, **`30m` horizon**, **`+200%` target**, **`k = 3.0`** (plus Gate 0 fee/drag stress variants).
-- **Deliverables:** Streaming `data_downloader.py` (Spot `1s`/`1m`, Futures `1m`/`aggTrades` → `1s`/`fundingRate`/`daily/metrics`), `simulator.py` (dual-proxy continuous barrier + lognormal latency + Auto-TP vs. Manual Close), 8-feature CUSUM builder, 3-class `LightGBM` + CPCV/DSR/PBO + stationary block bootstrap report.
-- **Hard Kill / Gate to 1b:** Do not proceed to full sweep unless Gate 1a completes cleanly and demonstrates non-trivial out-of-sample pulse under realistic fees and `p95 = 6.0s` latency.
+### Gate 1a — Minimal Pilot Kill Test (3 Days, Ready to Build Now in `F:/moon tools`)
+- **Scope:** **`BTCUSDT`**, **`30m`**, **`+200%`**, **`k = 3.0`** on **months 1–9 only** (final 3 months strictly untouched).
+- **Deliverables:** Streaming `data_downloader.py`, `numba` `@njit` continuous `1s` barrier `simulator.py` (Variants A & B, `d_entry`/`d_exit`, Auto-TP & Manual Close + exit miss, `f_perf ∈ {0.10, 0.15, 0.20}`, basis stress), 8-feature horizon-scaled CUSUM builder, 3-class `LightGBM` + CPCV + DSR/PBO + stationary block bootstrap report + Trial #1 ledger entry.
+- **Pre-Registered Gate 1a Pass Criteria (Go to Gate 1b):**
+  - All integrity & leakage unit tests pass, $N_{\text{eff}} \ge 200$, non-degenerate target recall (`> 25%`), AND
+  - CPCV calibrated Brier Skill Score `BSS > 0`, AND
+  - Worst-case (across basis-stressed Spot `1s` and Manual-Close/Auto-TP until Gate 0 resolves) CPCV point-estimate net EV beats random-walk baseline (`-7.67%` at `+200%`) with stationary block bootstrap 5th-percentile EV `> -5.0%` at `p95 = 6.0s` latency.
 
-### Gate 1b — Pooled Multi-Horizon Falsification (5–7 Days, Conditional on Gate 1a Pulse)
-- **Scope:** Pool **`BTCUSDT` + `ETHUSDT` + `SOLUSDT`** across `{5m, 15m, 30m, 60m}` × `{+100%, +200%, +300%}` with `k = 3.0` primary (`2.5, 3.5` sensitivity-only), counting every configuration in `N_trials` for DSR.
-- **Hard Kill / Fork:** If no pre-registered horizon/target passes `5th-pct bootstrap net EV > 0` at `p95 = 6.0s` latency across worst-case proxy (`DSR > 0.95`, `PBO < 0.20`, $N_{\text{eff}} \ge 200$ per horizon / $\ge 1,000$ pooled, confirmed on the untouched 3-month holdout), **stop Moon.com development** and fork the feature/validation pipeline to a real crypto futures API exchange.
+### Gate 1b — Pooled Multi-Horizon Falsification (5–7 Days, Conditional on Gate 1a Pass)
+- **Scope:** Pool **`BTCUSDT` + `ETHUSDT` + `SOLUSDT`** across `{5m, 15m, 30m, 60m}` × `{+100%, +200%, +300%}` (`k = 3.0` primary; `2.5, 3.5` sensitivity-only), add Futures `aggTrades`-derived `1s` proxy + per-asset reporting + MDE check, count all trials in `DSR`, and perform **single-look evaluation** on the locked final 3-month holdout.
+- **Hard Kill / Fork:** If no horizon/target achieves `5th-pct bootstrap net EV > 0` at `p95 = 6.0s` latency across worst-case proxy (`DSR > 0.95`, `PBO < 0.20`, $N_{\text{eff}} \ge 1,000$ pooled / MDE-checked per horizon, confirmed on 3-month holdout), **stop Moon.com development** and fork the pipeline to a real crypto futures API exchange.
 
 ### Gate 2 — Live Basis & Reaction Calibration (5–7 Days, Conditional on Gate 1b Pass)
-- **Deliverables:** Native `asyncio` Binance/Bybit + Pyth Hermes recorder using `ts_recv_ns` + 50-trial HUD reaction-time benchmark. Re-run Gate 1b simulator with measured basis and empirical reaction latency.
-- **Hard Kill:** Kill if measured basis divergence or p95 reaction lag flips net EV negative.
+- **Deliverables:** Native `asyncio` Binance/Bybit + Pyth Hermes recorder (`ts_recv_ns`) + 50-trial HUD reaction benchmark; re-run Gate 1b simulator with empirical latency/basis distributions.
 
 ### Gate 3 — Standalone Shadow HUD → Tiny Live (2–4 Weeks, Conditional on Gate 2 Pass)
-- **Deliverables:** Standalone `127.0.0.1` FastAPI + WebSocket HUD (reference price, safe basis tolerance band, calibrated EV, target $+G$, $L^*$, daily stake cap, CUSUM/Bayesian SPC kill-switch, SQLite WAL / single-writer DuckDB audit log). Complete **`200+` shadow signals** for calibration parity, then **`50–100` minimum-stake live trades** for execution/settlement parity before scaling.
+- **Deliverables:** Standalone `127.0.0.1` FastAPI + WebSocket HUD (reference price, safe basis band, EV, $+G$, $L^*$, daily stake cap, CUSUM SPC kill-switch, SQLite WAL / single-writer DuckDB audit). Complete **`50–100` shadow signals** for calibration/mechanics parity, then **`50–100` minimum-stake live trades** for execution parity before scaling.
