@@ -2,7 +2,7 @@
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/badge/uv-managed-6e40c9.svg)](https://docs.astral.sh/uv/)
-[![Tests](https://img.shields.io/badge/tests-52%20passed-brightgreen.svg)](tests/)
+[![Tests](https://github.com/anandX1/high-freq-crypto-/actions/workflows/tests.yml/badge.svg)](https://github.com/anandX1/high-freq-crypto-/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Methodology](https://img.shields.io/badge/validation-CPCV%20%2B%20DSR%20%2B%20PBO-informational.svg)](docs/RESEARCH_METHODOLOGY.md)
 
@@ -66,7 +66,7 @@ cd high-freq-crypto-
 uv venv --python 3.12 .venv
 uv sync --dev
 
-# 3. Run the full 52-test verification suite (strict zero-warning mode)
+# 3. Run the automated test suite (strict zero-warning mode)
 uv run pytest -W error -v
 
 # 4. Run Gate 1a live historical pilot (streams Binance Vision months 1..9 to ./data)
@@ -80,6 +80,8 @@ uv run python -m moon_copilot.run_gate1a --end-month 2026-11
 ## Repository Structure
 
 ```text
+├── .github/                                   # CI workflow, issue forms & PR template
+├── CONTRIBUTING.md                            # Development setup and contribution guide
 ├── docs/
 │   ├── RESEARCH_METHODOLOGY.md                # Mathematical model, anti-leakage & Gate 1a paper
 │   └── superpowers/                           # Pre-build architecture specs & TDD execution plan
@@ -93,12 +95,20 @@ uv run python -m moon_copilot.run_gate1a --end-month 2026-11
 │   ├── sim/                                   # Numba @njit 1s continuous-barrier contract simulator
 │   ├── eval/                                  # CPCV, uniqueness weights, LightGBM, DSR/PBO, bootstrap
 │   └── run_gate1a.py                          # CLI & stress-matrix orchestrator
-├── tests/                                     # 52 unit & E2E verification tests
+├── tests/                                     # Unit & E2E verification tests
 ├── pyproject.toml                             # Python 3.12 project & PyPI metadata
 └── LICENSE                                    # MIT License (Anand Kumar)
 ```
 
 ---
+
+## Contributing
+
+Contributions that improve correctness, reproducibility, documentation, or research rigor are welcome. You do not need to be a quant researcher to help: tests, bug reports, clearer explanations, and better setup instructions are valuable too.
+
+Start with the [contributor guide](CONTRIBUTING.md). Please keep changes focused and reproducible, and do not include private credentials or large raw market-data files in issues or pull requests.
+
+This project is a research and backtesting framework, not a live trading bot or a promise of investment performance. Strategy results and statistical methods should be treated as hypotheses to scrutinize, not recommendations.
 
 ## License & Disclaimer
 
