@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+title: "High-Freq Crypto: Falsification-First Quantitative Research & Continuous-Barrier Backtesting Engine"
+message: "If you use this research methodology, simulator, or CPCV validation suite, please cite it as below."
+type: software
+authors:
+  - given-names: "Anand"
+    family-names: "Kumar"
+    email: "anandkumar.3042008@gmail.com"
+repository-code: "https://github.com/anandX1/high-freq-crypto-"
+license: MIT
+version: "0.1.0"
+date-released: "2026-12-12"
+keywords:
+  - quantitative-finance
+  - algorithmic-trading
+  - cryptocurrency
+  - backtesting
+  - purged-cross-validation
+  - deflated-sharpe-ratio
+  - barrier-options
+  - lightgbm
+  - numba

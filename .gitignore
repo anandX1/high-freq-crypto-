@@ -4,3 +4,6 @@ __pycache__/
 .pytest_cache/
 /data/
 *.egg-info/
+.cache/
+workspace/
+AUDIT_REVIEW.md

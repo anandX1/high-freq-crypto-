@@ -5,8 +5,37 @@ build-backend = "hatchling.build"
 [project]
 name = "moon-copilot"
 version = "0.1.0"
-description = "Gate 1a historical falsification harness for crypto directional forecasting"
+description = "Falsification-first quantitative crypto research, 1-second continuous-barrier Numba simulator, and CPCV/DSR/PBO validation harness"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "Anand Kumar", email = "anandkumar.3042008@gmail.com" },
+]
 requires-python = ">=3.12,<3.13"
+keywords = [
+    "quantitative-finance",
+    "algorithmic-trading",
+    "crypto-trading",
+    "backtesting",
+    "high-frequency-data",
+    "lightgbm",
+    "numba",
+    "polars",
+    "duckdb",
+    "purged-cross-validation",
+    "deflated-sharpe-ratio",
+    "barrier-options",
+    "bitcoin",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Financial :: Investment",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "duckdb>=1.1.0",
     "httpx>=0.27.0",
@@ -19,6 +48,12 @@ dependencies = [
     "scikit-learn>=1.5.0",
     "scipy>=1.14.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/anandX1/high-freq-crypto-"
+Repository = "https://github.com/anandX1/high-freq-crypto-"
+Documentation = "https://github.com/anandX1/high-freq-crypto-/blob/main/docs/RESEARCH_METHODOLOGY.md"
+Issues = "https://github.com/anandX1/high-freq-crypto-/issues"
 
 [dependency-groups]
 dev = [
