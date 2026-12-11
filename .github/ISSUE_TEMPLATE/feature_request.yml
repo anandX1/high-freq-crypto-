@@ -1,0 +1,37 @@
+name: Research or feature proposal
+description: Suggest an improvement to the research workflow, model, tests, or docs.
+title: "[Proposal]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please frame strategy or model changes as research hypotheses. This project does not treat backtest performance as a promise of future returns.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or research question
+      description: What limitation, question, or contributor need should this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Describe a possible approach, including alternatives if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: validation
+    attributes:
+      label: How should it be validated?
+      description: Include tests, data assumptions, and how to avoid leakage or overfitting.
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I may be able to work on this proposal.
+          required: false
