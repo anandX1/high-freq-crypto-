@@ -71,6 +71,29 @@ With **no upward clipping**: if $L_{\text{raw}} < 5$, the system emits `NO-TRADE
 
 ---
 
-## 4. Next Phase: API Order-Book Futures Pivot
+## 4. Phase 2a Perpetual Futures Pilot (`BTCUSDT`, `30m`, ATR Triple-Barrier)
 
-Because the data pipeline, point-in-time watermarks, CUSUM sampler, CPCV/uniqueness engine, and DSR/PBO ledger are modular and venue-agnostic, the next research phase pivots the same infrastructure toward **order-book crypto perpetual futures exchanges** with zero/low maker fees (`-0.5` to `2 bps`) and programmatic execution—eliminating the `1%` stake opening fee, `>=10%` profit fee, Bust knockout, and human reaction delay.
+Following the Gate 1a kill rule, we replaced Moon.com's barrier-betting contract in `contract_sim.py` with a Numba `@njit` ATR-scaled triple-barrier perpetual futures simulator ([`futures_sim.py`](../src/moon_copilot/sim/futures_sim.py)) modeling Binance/Bybit VIP 0 economics (`8 bps` maker+limit, `14 bps` full taker baseline, `20 bps` stress), exact `(t_entry, t_exit]` 8-hour funding accrual, `0.5%` fractional-risk sizing (`1x–5x`), and `1s` / `2s` API execution latency across the exact same `8,448` CUSUM events.
+
+| Scenario | Active | % Sub-Fee Skip | $N_{\text{eff}}$ | Med Lev | Taken | BSS | TP Recall | Realized EV | Boot p05 EV | Unfiltered EV | DSR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `cfgA_2to1_maker_8bps_1s` | 2861 | 66.13% | 2854.9 | 4.24x | 123 | -0.0041 | 0.016 | +0.00015 | -0.00100 | -0.00245 | 0.000 |
+| `cfgA_2to1_taker_14bps_1s` | 930 | 88.99% | 925.5 | 2.79x | 8 | -0.0246 | 0.053 | +0.00088 | -0.00107 | -0.00357 | 0.000 |
+| `cfgA_2to1_taker_14bps_2s` | 930 | 88.99% | 925.6 | 2.79x | 7 | -0.0296 | 0.034 | -0.00034 | -0.00231 | -0.00352 | 0.000 |
+| `cfgA_2to1_stress_20bps_1s` | 337 | 96.01% | 334.9 | 2.09x | 24 | -0.0446 | 0.070 | -0.00301 | -0.00381 | -0.00423 | 0.000 |
+| `cfgA_2to1_taker_14bps_basis_stress` | 930 | 88.99% | 926.4 | 2.79x | 0 | -0.0125 | 0.000 | nan | nan | -0.00514 | 0.000 |
+| `cfgB_1to1_maker_8bps_1s` | 4685 | 44.54% | 4671.7 | 3.65x | 6 | -0.0005 | 0.496 | -0.00144 | -0.00282 | -0.00224 | 0.000 |
+| `cfgB_1to1_taker_14bps_1s` | 2270 | 73.13% | 2260.9 | 2.56x | 2 | -0.0053 | 0.729 | +0.00540 | nan | -0.00332 | 0.000 |
+| `cfgB_1to1_taker_14bps_2s` | 2270 | 73.13% | 2262.4 | 2.56x | 0 | -0.0022 | 0.677 | nan | nan | -0.00334 | 0.000 |
+| `cfgA_2to1_taker_14bps_1s_compressed` | 18 | 99.08% | 18.0 | 2.74x | 0 | nan | 0.000 | nan | nan | -0.00406 | 0.000 |
+
+- **Empirical Takeaway (`KILL_1M_FEATURES_NEED_ORDERBOOK`, `PBO = 0.748`):** Switching to exchange economics slashed friction by ~30×–50×, yet `BSS` stayed negative (`-0.0005` to `-0.0446`) across all 9 scenarios and `atr_15m_pct` (15-bar 1m true-range mean) fell below `14 bps` taker cost on `73.1%–89.0%` of triggers.
+- **Visual Comparison & Sample Trades:** See [SIMULATION_REPORT.md](../reports/SIMULATION_REPORT.md), [simulation_results.png](../reports/simulation_results.png), and [simulation_trades_sample.csv](../reports/simulation_trades_sample.csv).
+
+---
+
+## 5. Next Research Direction
+
+Because the ingestion pipeline, point-in-time watermarks, CUSUM sampler, Numba path simulators, and CPCV/DSR/PBO ledger are fully verified (`74/74` tests passing), future work explores either:
+1. **Multi-hour swing horizons (`4h–1d`)** where volatility dwarfs `14 bps` taker fees, or
+2. **Sub-minute order-book microstructure (`aggTrades` + L2 depth)** tailored specifically to `2 bps` maker-rebate execution before wiring live Testnet trading.
